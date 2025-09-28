@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="sl">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Mini Build & Shoot Demo</title>
+<style>
+  :root{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial}
+  body{margin:0;background:#0b1220;color:#e6eef8;display:flex;flex-direction:column;align-items:center;padding:12px}
+  h1{font-size:1.2rem;margin:6px 0}
+  #menu,#gameWrap{display:flex;flex-direction:column;align-items:center;gap:12px}
+  canvas{background:#0b1a2b;border-radius:8px;box-shadow:0 8px 24px rgba(2,6,23,.6)}
+  button{background:#1b74ff;color:white;border:none;padding:8px 10px;border-radius:8px;cursor:pointer;font-weight:700}
+  select{padding:6px 10px;border-radius:6px;border:none;background:#1b74ff;color:white;font-weight:700}
+  .panel{max-width:300px;background:rgba(230,238,248,0.03);padding:10px;border-radius:8px}
+  .chip{display:inline-block;padding:6px 8px;background:rgba(230,238,248,.04);border-radius:8px;margin-right:6px}
+  .hint{font-size:.9rem;color:rgba(230,238,248,.7);margin-top:8px}
+</style>
+</head>
+<body>
+  <h1>Mini Build & Shoot Demo</h1>
+  <div id="menu">
+    <div class="panel">
+      <div class="row">Izberi težavnost:</div>
+      <select id="difficultySelect">
+        <option value="easy">Easy</option>
+        <option value="medium" selected>Medium</option>
+        <option value="hard">Hard</option>
+      </select>
+      <div class="row" style="margin-top:10px;"><button id="startBtn">Začni igro</button></div>
+    </div>
+  </div>
+
+  <div id="gameWrap" style="display:none">
+    <canvas id="c" width="720" height="480" aria-label="Mini Build & Shoot"></canvas>
+    <div class="panel">
+      <div class="row"><strong>Kontrole</strong></div>
+      <div class="row"><span class="chip">Premik</span>W/A/S/D ali puščice</div>
+      <div class="row"><span class="chip">Cilj</span>Miška</div>
+      <div class="row"><span class="chip">Strel</span>Levi klik</div>
+      <div class="row"><span class="chip">Postavi blok</span>E</div>
+      <div class="row"><span class="chip">Odstrani blok</span>Q</div>
+      <div class="row"><span class="chip">Zamenjaj blok</span>1/2</div>
+      <div class="row"><span class="chip">Shrani/Reset</span>G / R</div>
+      <hr/>
+      <div class="row">Točke: <span id="score">0</span></div>
+      <div class="row">Zdravje: <span id="hp">100</span></div>
+      <div class="row">Blok: <span id="blockType">Trden</span></div>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const hpEl = document.getElementById('hp');
+const blockTypeEl = document.getElementById('blockType');
+const startBtn = document.getElementById('startBtn');
+const menu = document.getElementById('menu');
+const gameWrap = document.getElementById('gameWrap');
+const difficultySelect = document.getElementById('difficultySelect');
+
+let grid = 32, cols = Math.floor(canvas.width/grid), rows = Math.floor(canvas.height/grid);
+let player, bullets, enemies, blocks, score, blockType, keys, mouse, lastTime, spawnCooldown, foodItems, difficultySettings;
+
+startBtn.addEventListener('click',()=>{
+  menu.style.display='none'; gameWrap.style.display='flex';
+  const diff = difficultySelect.value; setupDifficulty(diff);
+  initGame();
+  requestAnimationFrame(loop);
+});
+
+function setupDifficulty(diff){
+  difficultySettings = {enemySpeed:1.5,spawnRate:3000,enemyDamage:10};
+  if(diff==='easy'){ difficultySettings={enemySpeed:0.8,spawnRate:5000,enemyDamage:5}; }
+  if(diff==='medium'){ difficultySettings={enemySpeed:1.5,spawnRate:3000,enemyDamage:10}; }
+  if(diff==='hard'){ difficultySettings={enemySpeed:2.5,spawnRate:1500,enemyDamage:15}; }
+}
+
+function initGame(){
+  player = {x:Math.floor(cols/2),y:Math.floor(rows/2),px:0,py:0,speed:5,hp:100};
+  player.px=player.x*grid+grid/2; player.py=player.y*grid+grid/2;
+  bullets=[]; enemies=[]; blocks={}; score=0; blockType='solid'; keys={}; mouse={x:0,y:0,down:false}; lastTime=0; spawnCooldown=1000;
+  foodItems=[];
+}
+
+window.addEventListener('keydown',e=>keys[e.key.toLowerCase()]=true);
+window.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+canvas.addEventListener('mousemove',e=>{const r=canvas.getBoundingClientRect(); mouse.x=e.clientX-r.left; mouse.y=e.clientY-r.top;});
+canvas.addEventListener('mousedown',e=>{if(e.button===0) shoot(); mouse.down=true;});
+canvas.addEventListener('mouseup',e=>{mouse.down=false;});
+
+function keyKey(x,y){return x+','+y;}
+function worldToGrid(wx,wy){ return {x:Math.floor(wx/grid),y:Math.floor(wy/grid)};}
+function gridToWorld(gx,gy){ return {x:gx*grid+grid/2,y:gy*grid+grid/2};}
+function inBounds(gx,gy){ return gx>=0 && gx<cols && gy>=0 && gy<rows;}
+
+function shoot(){
+  const pw=gridToWorld(player.x,player.y);
+  const dx=mouse.x-pw.x, dy=mouse.y-pw.y, len=Math.hypot(dx,dy)||1;
+  bullets.push({x:pw.x,y:pw.y,vx:dx/len*10,vy:dy/len*10,life:200,damage:25});
+}
+
+function spawnEnemy(){
+  let gx=Math.random()<0.5? (Math.random()<0.5?0:cols-1):Math.floor(Math.random()*cols);
+  let gy=Math.random()<0.5? (Math.random()<0.5?0:rows-1):Math.floor(Math.random()*rows);
+  enemies.push({x:gx,y:gy,px:gridToWorld(gx,gy).x,py:gridToWorld(gx,gy).y,speed:difficultySettings.enemySpeed,hp:50});
+}
+
+function spawnFood(){
+  let gx=Math.floor(Math.random()*cols); let gy=Math.floor(Math.random()*rows);
+  if(blocks[keyKey(gx,gy)]) return; // avoid blocks
+  if(enemies.some(e=>e.x===gx&&e.y===gy)) return;
+  if(player.x===gx && player.y===gy) return;
+  foodItems.push({x:gx,y:gy});
+}
+
+function placeBlock(){
+  const g=worldToGrid(mouse.x,mouse.y);
+  if(!inBounds(g.x,g.y)) return;
+  blocks[keyKey(g.x,g.y)]={type:blockType};
+}
+function removeBlock(){
+  const g=worldToGrid(mouse.x,mouse.y);
+  delete blocks[keyKey(g.x,g.y)];
+}
+
+function update(dt){
+  let mvx=0,mvy=0;
+  if(keys['w']||keys['arrowup']) mvy-=1;
+  if(keys['s']||keys['arrowdown']) mvy+=1;
+  if(keys['a']||keys['arrowleft']) mvx-=1;
+  if(keys['d']||keys['arrowright']) mvx+=1;
+  if(mvx!==0||mvy!==0){ const L=Math.hypot(mvx,mvy)||1; player.px+=mvx/L*player.speed*(dt/16); player.py+=mvy/L*player.speed*(dt/16);}
+  const proposed=worldToGrid(player.px,player.py);
+  if(inBounds(proposed.x,proposed.y)&&!blocks[keyKey(proposed.x,proposed.y)]){player.x=proposed.x;player.y=proposed.y;}else{player.px=player.x*grid+grid/2; player.py=player.y*grid+grid/2;}
+
+  if(keys['e']){placeBlock();keys['e']=false;}
+  if(keys['q']){removeBlock();keys['q']=false;}
+  if(keys['1']){blockType='solid'; blockTypeEl.textContent='Trden'; keys['1']=false;}
+  if(keys['2']){blockType='soft'; blockTypeEl.textContent='Mehek'; keys['2']=false;}
+
+  bullets.forEach((b,i)=>{
+    b.x+=b.vx*(dt/16); b.y+=b.vy*(dt/16); b.life-=dt;
+    const g=worldToGrid(b.x,b.y); if(!inBounds(g.x,g.y)||blocks[keyKey(g.x,g.y)]){ bullets.splice(i,1); return; }
+    enemies.forEach((e,j)=>{const ew=gridToWorld(e.x,e.y); if(Math.hypot(b.x-ew.x,b.y-ew.y)<grid*0.6){ e.hp-=b.damage; bullets.splice(i,1); if(e.hp<=0){enemies.splice(j,1); score+=10; scoreEl.textContent=score;} } });
+  });
+
+  enemies.forEach((e,i)=>{
+    const pw=gridToWorld(player.x,player.y); const dx=pw.x-e.px,dy=pw.y-e.py,L=Math.hypot(dx,dy)||1; const nx=dx/L,ny=dy/L;
+    e.px+=nx*e.speed*(dt/16); e.py+=ny*e.speed*(dt/16);
+    const gpos=worldToGrid(e.px,e.py); if(inBounds(gpos.x,gpos.y)&&!blocks[keyKey(gpos.x,gpos.y)]){e.x=gpos.x;e.y=gpos.y;} else { e.px=gridToWorld(e.x,e.y).x;e.py=gridToWorld(e.x,e.y).y; }
+    if(e.x===player.x && e.y===player.y){ player.hp-=difficultySettings.enemyDamage; enemies.splice(i,1); hpEl.textContent=player.hp; if(player.hp<=0) gameOver(); }
+  });
+
+  // food collision
+  foodItems.forEach((f,i)=>{ if(f.x===player.x && f.y===player.y){ player.hp=Math.min(player.hp+20,100); score+=5; scoreEl.textContent=score; hpEl.textContent=player.hp; foodItems.splice(i,1); }});
+
+  spawnCooldown-=dt;
+  if(spawnCooldown<=0){ spawnEnemy(); spawnFood(); spawnCooldown=difficultySettings.spawnRate; }
+}
+
+function gameOver(){ alert('Konec igre! Rezultat: '+score); initGame(); }
+
+function draw(){
+  ctx.fillStyle='#081424'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.strokeStyle='rgba(255,255,255,0.03)'; for(let i=0;i<=cols;i++){ctx.beginPath();ctx.moveTo(i*grid,0);ctx.lineTo(i*grid,rows*grid);ctx.stroke();} for(let j=0;j<=rows;j++){ctx.beginPath();ctx.moveTo(0,j*grid);ctx.lineTo(cols*grid,j*grid);ctx.stroke();}
+
+  for(const k in blocks){ const [gx,gy]=k.split(',').map(Number); const w=grid-2,x=gx*grid+1,y=gy*grid+1; ctx.fillStyle=blocks[k].type==='solid'?'#7f8c8d':'#d7b377'; ctx.fillRect(x,y,w,w);}
+  foodItems.forEach(f=>{ const fw=gridToWorld(f.x,f.y); ctx.fillStyle='#ffcd3c'; ctx.beginPath(); ctx.arc(fw.x,fw.y,grid*0.3,0,Math.PI*2); ctx.fill(); });
+
+  const pw=gridToWorld(player.x,player.y); ctx.fillStyle='#5ee3a1'; ctx.beginPath(); ctx.arc(pw.x,pw.y,grid*0.35,0,Math.PI*2); ctx.fill();
+  const ang=Math.atan2(mouse.y-pw.y,mouse.x-pw.x); ctx.strokeStyle='#073b2f'; ctx.beginPath(); ctx.moveTo(pw.x,pw.y); ctx.lineTo(pw.x+Math.cos(ang)*grid*0.7,pw.y+Math.sin(ang)*grid*0.7); ctx.stroke();
+
+  bullets.forEach(b=>{ctx.fillStyle='#ffd166'; ctx.beginPath(); ctx.arc(b.x,b.y,4,0,Math.PI*2); ctx.fill();});
+  enemies.forEach(e=>{const ew=gridToWorld(e.x,e.y); ctx.fillStyle='#ff6b6b'; ctx.beginPath(); ctx.arc(ew.x,ew.y,grid*0.35,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#333'; ctx.fillRect(ew.x-grid*0.4,ew.y-grid*0.6,grid*0.8,6); ctx.fillStyle='#2ecc71'; ctx.fillRect(ew.x-grid*0.4,ew.y-grid*0.6,grid*0.8*Math.max(0,e.hp)/50,6);});
+  ctx.fillStyle='rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.arc(mouse.x,mouse.y,6,0,Math.PI*2); ctx.fill();
+}
+
+function loop(ts){ if(!lastTime) lastTime=ts; const dt=Math.min(60,ts-lastTime); lastTime=ts; update(dt); draw(); requestAnimationFrame(loop);}
+</script>
+</body>
+</html>
